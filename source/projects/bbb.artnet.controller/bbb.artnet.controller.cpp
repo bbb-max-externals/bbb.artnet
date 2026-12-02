@@ -628,21 +628,40 @@ private:
         }
     }
 
+    void report_send_only_error(const char* operation, const asio::error_code& error,
+                                const asio::error_code& first_error = {}) {
+        if(m_send_only_failed) return;
+        m_send_only_failed = true;
+
+        const auto target = get_target_ip_str();
+        const auto source = get_bind_ip_str();
+        cerr << "bbb.artnet.controller: send_only " << operation << " failed: "
+             << error.message().c_str()
+             << ", destination=" << (target.empty() ? "255.255.255.255" : target.c_str())
+             << ":" << bbb::artnet::protocol::ARTNET_PORT;
+        if(!source.empty()) cerr << ", bind_ip=" << source.c_str();
+        asio::error_code local_error;
+        const auto local = m_send_only_socket.local_endpoint(local_error);
+        if(!local_error && local.port() != 0) {
+            cerr << ", local=" << local.address().to_string().c_str() << ":" << local.port();
+        }
+        if(first_error && first_error != error) cerr << ", first_error=" << first_error.message().c_str();
+        cerr << c74::min::endl;
+    }
+
     void open_send_only_socket() {
         close_send_only_socket();
 
         asio::error_code error_code;
         m_send_only_socket.open(asio::ip::udp::v4(), error_code);
         if(error_code) {
-            cerr << "bbb.artnet.controller: send_only socket open failed: "
-                 << error_code.message().c_str() << c74::min::endl;
+            report_send_only_error("socket open", error_code);
             return;
         }
 
         m_send_only_socket.set_option(asio::socket_base::broadcast(true), error_code);
         if(error_code) {
-            cerr << "bbb.artnet.controller: send_only broadcast option failed: "
-                 << error_code.message().c_str() << c74::min::endl;
+            report_send_only_error("broadcast option", error_code);
             close_send_only_socket();
             return;
         }
@@ -651,40 +670,40 @@ private:
         if(!bind_ip_string.empty() && bind_ip_string != "0.0.0.0") {
             asio::ip::address_v4 bind_address = asio::ip::make_address_v4(bind_ip_string, error_code);
             if(error_code) {
-                cerr << "bbb.artnet.controller: invalid send_only bind_ip: "
-                     << bind_ip_string.c_str() << c74::min::endl;
+                report_send_only_error("parse bind_ip", error_code);
                 close_send_only_socket();
                 return;
             }
 
             m_send_only_socket.bind(asio::ip::udp::endpoint(bind_address, 0), error_code);
             if(error_code) {
-                cerr << "bbb.artnet.controller: send_only bind failed for "
-                     << bind_ip_string.c_str() << ":0: "
-                     << error_code.message().c_str() << c74::min::endl;
+                report_send_only_error("bind", error_code);
                 close_send_only_socket();
                 return;
             }
 
             asio::ip::udp::endpoint local_endpoint = m_send_only_socket.local_endpoint(error_code);
             if(error_code) {
-                cerr << "bbb.artnet.controller: send_only local endpoint query failed: "
-                     << error_code.message().c_str() << c74::min::endl;
+                report_send_only_error("local endpoint query", error_code);
                 close_send_only_socket();
                 return;
             }
 
-            cout << "bbb.artnet.controller: send_only bound to "
-                 << local_endpoint.address().to_string().c_str()
-                 << ":" << local_endpoint.port()
-                 << ", mode: " << (is_unicast_mode() ? "unicast" : "broadcast")
-                 << c74::min::endl;
+            if(!m_send_only_failed) {
+                cout << "bbb.artnet.controller: send_only bound to "
+                     << local_endpoint.address().to_string().c_str()
+                     << ":" << local_endpoint.port()
+                     << ", mode: " << (is_unicast_mode() ? "unicast" : "broadcast")
+                     << c74::min::endl;
+            }
             return;
         }
 
-        cout << "bbb.artnet.controller: send_only open with OS-selected interface, mode: "
-             << (is_unicast_mode() ? "unicast" : "broadcast")
-             << c74::min::endl;
+        if(!m_send_only_failed) {
+            cout << "bbb.artnet.controller: send_only open with OS-selected interface, mode: "
+                 << (is_unicast_mode() ? "unicast" : "broadcast")
+                 << c74::min::endl;
+        }
     }
 
     void close_send_only_socket() {
@@ -719,8 +738,7 @@ private:
             ? asio::ip::address_v4::broadcast()
             : asio::ip::make_address_v4(target, error_code);
         if(error_code) {
-            cerr << "bbb.artnet.controller: invalid target_ip: "
-                 << target.c_str() << c74::min::endl;
+            report_send_only_error("parse target_ip", error_code);
             return false;
         }
         const asio::ip::udp::endpoint destination_endpoint(address, bbb::artnet::protocol::ARTNET_PORT);
@@ -731,8 +749,7 @@ private:
         }
 
         asio::error_code first_error = error_code;
-        if(is_retryable_network_error(first_error)) {
-            close_send_only_socket();
+        if(!m_send_only_failed && is_retryable_network_error(first_error)) {
             open_send_only_socket();
             if(m_send_only_socket.is_open()) {
                 error_code.clear();
@@ -747,23 +764,8 @@ private:
             }
         }
 
-        asio::error_code local_endpoint_error;
-        asio::ip::udp::endpoint local_endpoint = m_send_only_socket.is_open()
-            ? m_send_only_socket.local_endpoint(local_endpoint_error)
-            : asio::ip::udp::endpoint{};
-
-        cerr << "bbb.artnet.controller: send_only send failed: "
-             << error_code.message().c_str()
-             << ", destination=" << destination_endpoint.address().to_string().c_str()
-             << ":" << destination_endpoint.port();
-        if(!local_endpoint_error && 0 < local_endpoint.port()) {
-            cerr << ", local=" << local_endpoint.address().to_string().c_str()
-                 << ":" << local_endpoint.port();
-        }
-        if(error_code != first_error) {
-            cerr << ", first_error=" << first_error.message().c_str();
-        }
-        cerr << c74::min::endl;
+        report_send_only_error("send", error_code, first_error);
+        close_send_only_socket();
         return false;
     }
 
@@ -792,11 +794,12 @@ private:
             }
         }
 
-        if(!success) {
-            m_running = false;
-            return;
-        }
+        if(!success) return;
 
+        if(m_send_only_failed) {
+            m_send_only_failed = false;
+            cout << "bbb.artnet.controller: send_only transmission resumed" << c74::min::endl;
+        }
         m_prev_buffer = m_buffer;
         m_dirty = false;
         output.send(c74::min::k_sym_bang);
@@ -833,6 +836,7 @@ private:
     std::mutex m_mutex;
     std::atomic<bool> m_running;
     std::atomic<bool> m_dirty;
+    bool m_send_only_failed{false};
     asio::io_context m_send_only_io;
     asio::ip::udp::socket m_send_only_socket;
     std::map<uint16_t, uint8_t> m_dmx_sequences;
