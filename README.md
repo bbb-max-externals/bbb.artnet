@@ -51,8 +51,10 @@ Sends DMX data via Art-Net protocol. Supports broadcast and unicast.
 **Art-Net socket behavior:**
 - Default mode uses the shared managed Art-Net node and binds UDP port `6454`. That is the correct path when you need normal Art-Net node/control behavior.
 - `@send_only 1` sends only ArtDmx packets from an ephemeral source port and does **not** bind/listen on `6454`.
+- In `@send_only 1`, an explicit `target_ip` is the destination IPv4 address, including a directed broadcast such as `172.21.255.255` on a `172.21.0.0/16` subnet. An empty target sends to `255.255.255.255`.
 - In `@send_only 1`, a non-empty `bind_ip` binds the sender to that local IPv4 address with source port `0` (an OS-assigned ephemeral port). This selects the source interface without occupying or listening on Art-Net port `6454`. With an empty `bind_ip`, OS routing chooses the outgoing interface.
 - ArtDmx `Sequence` is enabled and tracked per final Art-Net port-address: it starts at `1`, increments to `255`, then wraps to `1`. It intentionally never emits `0`, because `0` disables sequence tracking.
+- With `@send_only 1 @mode 4`, a socket or bind failure leaves the frame timer running. Each tick tries the current DMX values, so output resumes at the latest levels when the interface becomes available. The Max console reports the first failure and the first successful frame after it.
 - Universe remapping is available at the sender boundary: `@input_universe_start 1 @output_universe_start 101` maps logical `universe 1..13` data to output universes `101..113`. Remap attributes are user-facing 1-based; Art-Net converts to 0-based Port-Address internally at the final protocol boundary.
 - `@output_universe_start 0` disables remapping and preserves existing `net/subnet/universe` behavior. This compatibility escape hatch is deliberate; do not remove it unless you want to break existing patches.
 
