@@ -129,7 +129,7 @@ public:
     };
 
     c74::min::attribute<c74::min::symbol> target_ip{this, "target_ip", "",
-        c74::min::description{"Destination IP (empty = broadcast, broadcast addr = broadcast, unicast addr = unicast)."}
+        c74::min::description{"Destination IPv4 address. In send_only mode, explicit addresses are used as given. An empty address uses 255.255.255.255."}
     };
 
     c74::min::attribute<int> origin{this, "origin", 1,
@@ -714,23 +714,16 @@ private:
         );
 
         asio::error_code error_code;
-        asio::ip::udp::endpoint destination_endpoint;
-        if(is_unicast_mode()) {
-            destination_endpoint = asio::ip::udp::endpoint(
-                asio::ip::make_address(get_target_ip_str(), error_code),
-                bbb::artnet::protocol::ARTNET_PORT
-            );
-            if(error_code) {
-                cerr << "bbb.artnet.controller: invalid target_ip: "
-                     << get_target_ip_str().c_str() << c74::min::endl;
-                return false;
-            }
-        } else {
-            destination_endpoint = asio::ip::udp::endpoint(
-                asio::ip::address_v4::broadcast(),
-                bbb::artnet::protocol::ARTNET_PORT
-            );
+        const auto target = get_target_ip_str();
+        const auto address = target.empty()
+            ? asio::ip::address_v4::broadcast()
+            : asio::ip::make_address_v4(target, error_code);
+        if(error_code) {
+            cerr << "bbb.artnet.controller: invalid target_ip: "
+                 << target.c_str() << c74::min::endl;
+            return false;
         }
+        const asio::ip::udp::endpoint destination_endpoint(address, bbb::artnet::protocol::ARTNET_PORT);
 
         m_send_only_socket.send_to(asio::buffer(packet), destination_endpoint, 0, error_code);
         if(!error_code) {
